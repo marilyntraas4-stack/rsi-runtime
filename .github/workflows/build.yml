@@ -1,0 +1,38 @@
+name: build-runtime-images
+on:
+  push:
+    branches: [main]
+    paths: ["images/**"]
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Log in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Build and push changed images
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            dirs=$(ls -d images/*/)
+          else
+            dirs=$(git diff --name-only HEAD~1 HEAD -- images | cut -d/ -f2 | sort -u | sed 's|^|images/|')
+          fi
+          for d in $dirs; do
+            d=${d%/}; [ -f "$d/Dockerfile" ] || continue
+            tag=$(basename "$d")
+            ref=ghcr.io/${{ github.repository_owner }}/rsi-runtime:$tag
+            docker build --platform linux/amd64 -t "$ref" "$d"
+            docker push "$ref"
+            echo "$tag $(docker inspect --format '{{index .RepoDigests 0}}' "$ref")" | tee -a digests.txt
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: digests
+          path: digests.txt
